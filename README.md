@@ -46,6 +46,13 @@ OCR and patterns can both miss details or select too much. Unusual identifiers, 
 - Transparent inputs are composited on white. Exports use a fresh opaque pixel buffer, replacing all enabled rectangles with solid black. The PNG and clipboard use the same flattened pixels, not an overlay, removable layer, original metadata, OCR text or a reversible blur. Visible content outside those areas is still present.
 - No network service, autosave, screenshot history or temporary source files. The desktop bitmap is released after selection. The current image stays in memory for editing until replacement, **Clear** or exit. Undo history contains only geometry and categories. `%LOCALAPPDATA%\Rusty\Mask.WinUI` holds appearance preferences and a session lock. Your original file remains unchanged. Clipboard copies and saved files are outside the app; clearing Mask does not erase them.
 
+## App updates
+
+**App updates > Check for updates** compares this copy with the latest stable release on GitHub.
+Turn on **Check automatically** for daily checks while the app is open and an in-app notice for each new version.
+Checks are optional and off by default. They request only this app's public release address, never upload
+your files or install anything. Check preferences and results are saved locally.
+
 ## Worksets and offline guide
 
 Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
