@@ -18,7 +18,7 @@ public sealed partial class MainWindow
     private readonly Grid proofSheet = new();
     private readonly Image sourceTile = Tile();
     private readonly Image proofTile = Tile();
-    private readonly TextBox saveName = new() { Text = "Redacted", Width = 162, MaxLength = 80 };
+    private readonly TextBox saveName = new() { Text = "Redacted", MinWidth = 0, MaxLength = 80 };
     private int sourceVersion, proofVersion;
 
     private static Image Tile() => new()
@@ -237,26 +237,31 @@ public sealed partial class MainWindow
 
     private void BuildMaskGuide()
     {
-        var capture = new StackPanel { Spacing = 8, Children =
-        {
-            Heading("Select a region"), CaptureToggle(),
-            Note("Off by default. This shortcut only works while Mask is running. Use F8 inside Mask, drag on the frozen screen and release. Esc or right-click cancels.")
-        }};
-        var review = new StackPanel { Spacing = 8, Children =
-        {
-            Heading("Check every area"),
-            Note("Windows OCR can suggest emails, phone numbers, cards, identifiers and IP addresses. It can miss handwriting, small letters, rotated text and unusual formats. Check names, faces, addresses, signatures, QR codes and barcodes manually."),
-            Note("Ctrl+O opens one local image up to 256 MiB, 40 megapixels and 32,768 pixels per side. A reduced preview is used on large images. Zoom in to inspect original pixels. Drag to add or move masks. Shift+drag adds over an existing mask. Drag corners to resize."),
-            Note("Use the wheel to zoom and Space+drag or middle-drag to pan. Arrow keys move a selected mask one pixel; hold Shift for ten. Right-click for options. Delete removes the selection. Ctrl+Z and Ctrl+Y undo or redo.")
-        }};
-        var privacy = new StackPanel { Spacing = 8, Children =
-        {
-            Heading("Review before saving"),
+        Grid Shortcut(string keys, string action) => RustyUi.Cells((RustyUi.Badge(keys), 1), (Note(action), 1.7));
+        var capture = Section(Heading("Select a region"),
+            Note("Press F8 inside Mask. Drag on the frozen screen and release. Esc or right-click cancels."),
+            CaptureToggle(), Note("Off by default. The global shortcut only works while Mask is running."));
+        var limits = Section(Heading("Open a local image"),
+            Note("Choose a PNG, JPEG, BMP or WebP up to 256 MiB, 40 megapixels and 32,768 pixels per side."),
+            Note("Large images use a reduced preview. Zoom in to inspect original pixels."));
+        var review = Section(Heading("Check every area"),
+            Note("Windows OCR can suggest emails, phone numbers, cards, identifiers and IP addresses. It can miss handwriting, small letters, rotated text and unusual formats."),
+            Note("Check names, faces, addresses, signatures, QR codes and barcodes manually. Drag to add or move masks, pull the corners to resize and right-click for options."));
+        var privacy = Section(Heading("Review before saving"),
             Note("Only black areas are hidden. Unchecked areas are visible. Hold to reveal temporarily shows the source. Inspect the output without editing outlines before copying (Ctrl+Shift+C) or saving a new PNG (Ctrl+S)."),
-            Note("Only opaque flattened pixels leave Mask. Clear removes the image, rectangles and history from memory; exported files and clipboard copies are outside the app.")
-        }};
+            Note("Only opaque flattened pixels leave Mask. Clear removes the image, rectangles and history from memory; exported files and clipboard copies are outside the app."));
+        var shortcuts = Section(Heading("Review shortcuts"),
+            Shortcut("Ctrl+O / Ctrl+V", "Open an image or paste a bitmap"),
+            Shortcut("Shift+drag", "Add over an existing mask"),
+            Shortcut("Wheel", "Zoom at the pointer"),
+            Shortcut("Space+drag", "Pan, or use the middle button"),
+            Shortcut("Arrow keys", "Move one pixel, or hold Shift for ten"),
+            Shortcut("Delete", "Remove the selected mask"),
+            Shortcut("Ctrl+Z / Ctrl+Y", "Undo or redo"));
+        var left = new StackPanel { Spacing = 12, Children = { capture, limits, shortcuts } };
+        var right = new StackPanel { Spacing = 12, Children = { review, privacy } };
         AddPage("Guide", "\uE897", new ScrollViewer { Content = new StackPanel
-            { Spacing = 12, Children = { Card(capture), Card(review), Card(privacy) } } }, () =>
+            { Padding = new Thickness(0, 0, 6, 0), Children = { RustyUi.Pair(left, right, 716) } } }, () =>
         {
             outputVisible = false;
             HideOriginal();
