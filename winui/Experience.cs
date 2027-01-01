@@ -26,20 +26,24 @@ public sealed partial class MainWindow
     private readonly ScrollViewer view = Viewer();
     private readonly ScrollViewer resultView = Viewer();
     private readonly ListView masks = new() { MaxHeight = 220, SelectionMode = ListViewSelectionMode.Single };
-    private readonly TextBlock summary = Note("Open an image, paste a bitmap, or select a screen region.");
+    private readonly TextBlock summary = Note("");
     private readonly TextBlock warning = Note("Detection can miss names, text, faces, codes and signatures. Inspect the entire image.");
     private readonly TextBlock count = Heading("Masks");
     private readonly TextBlock selection = Note("Drag a rectangle to cover an area.");
-    private readonly TextBlock reviewHint = Note("Drop one PNG, JPEG, BMP or WebP, or press F8 to select a region.\nOptional global capture is in Guide.");
-    private readonly TextBlock proofHint = Note("Enable at least one mask in Review first.");
+    private readonly Border selectionInfo = new();
+    private readonly Grid reviewArea = new();
+    private readonly Border reviewHint = RustyUi.Empty("\uE8A7", "Choose an image to redact",
+        "Drop one PNG, JPEG, BMP or WebP, paste a bitmap with Ctrl+V, or press F8 to select a region. Optional global capture is in Guide.");
+    private readonly Border proofHint = RustyUi.Empty("\uE72E", "No masks enabled",
+        "Choose Edit masks, then draw a rectangle or enable a mask. Inspect the flattened image here before copying or saving.");
     private readonly TextBlock proofSummary = Note("");
-    private readonly Button undo = new() { Content = "Undo" };
-    private readonly Button redo = new() { Content = "Redo" };
+    private readonly Button undo = IconButton("\uE7A7", "Undo (Ctrl+Z)");
+    private readonly Button redo = IconButton("\uE7A6", "Redo (Ctrl+Y)");
     private readonly Button reveal = new() { Content = "Hold to reveal" };
     private readonly Button output = new() { Content = "Review output" };
     private readonly Button save = new() { Content = "Save PNG", IsEnabled = false };
     private readonly Button copy = new() { Content = "Copy image", IsEnabled = false };
-    private readonly CheckBox reviewed = new() { Content = "I reviewed the whole image.", IsEnabled = false };
+    private readonly CheckBox reviewed = new() { Content = Note("I reviewed the whole image."), IsEnabled = false };
     private readonly StackPanel selectedTools = new() { Spacing = 8 };
     private readonly ProgressRing loading = new() { IsActive = false };
     private readonly ProgressRing preparing = new() { IsActive = false };
@@ -60,11 +64,11 @@ public sealed partial class MainWindow
 
     private static TextBlock Note(string text) => new() { Text = text, FontSize = 13, TextWrapping = TextWrapping.Wrap };
 
-    private static StackPanel Bar(params UIElement[] children)
+    private static Border Section(params UIElement[] children)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-        foreach (var item in children) row.Children.Add(item);
-        return row;
+        var fields = new StackPanel { Spacing = 8 };
+        foreach (var item in children) fields.Children.Add(item);
+        return Card(fields);
     }
 
     private static Grid Layout(FrameworkElement title, FrameworkElement body, FrameworkElement footer)
@@ -81,12 +85,24 @@ public sealed partial class MainWindow
         return grid;
     }
 
-    private StackPanel Zoom(ScrollViewer viewer)
+    private static Grid PreviewSurface(ScrollViewer viewer, Border hint)
+    {
+        hint.MaxWidth = 460;
+        hint.VerticalAlignment = VerticalAlignment.Center;
+        hint.HorizontalAlignment = HorizontalAlignment.Center;
+        var surface = RustyUi.Inset(viewer);
+        surface.Padding = new Thickness(0);
+        return new Grid { Children = { surface, hint } };
+    }
+
+    private Panel Zoom(ScrollViewer viewer)
     {
         Button Step(string label, float factor)
         {
-            var button = new Button { Content = label };
-            AutomationProperties.SetName(button, factor == 0 ? "Fit image" : factor < 1 ? "Zoom out" : "Zoom in");
+            var button = new Button { Content = label, Padding = new Thickness(8, 4, 8, 4) };
+            string name = factor == 0 ? "Fit image" : factor < 1 ? "Zoom out" : "Zoom in";
+            AutomationProperties.SetName(button, name);
+            ToolTipService.SetToolTip(button, name);
             button.Click += (_, _) =>
             {
                 if (factor == 0) viewer.ChangeView(0, 0, 1);
@@ -96,9 +112,9 @@ public sealed partial class MainWindow
             return button;
         }
         var level = Caption("1.0×");
-        level.VerticalAlignment = VerticalAlignment.Center;
+        level.Margin = new Thickness(0, 7, 0, 0);
         viewer.ViewChanged += (_, _) => level.Text = $"{viewer.ZoomFactor:F1}×";
-        return Bar(Step("−", .7f), Step("Fit", 0), Step("+", 1.45f), level);
+        return RustyUi.Toolbar(Step("−", .7f), Step("Fit", 0), Step("+", 1.45f), level);
     }
 
     private async Task RunAsync(Func<Task> action)
@@ -132,6 +148,10 @@ public sealed partial class MainWindow
         AutomationProperties.SetName(source, "Source image with editable mask rectangles");
         AutomationProperties.SetName(masks, "Detected and manual masks");
         AutomationProperties.SetName(flattened, "Flattened redacted output");
+        AutomationProperties.SetName(view, "Zoom and pan the masked image");
+        AutomationProperties.SetName(resultView, "Inspect the flattened image");
+        AutomationProperties.SetName(reviewed, "I reviewed the whole image.");
+        ToolTipService.SetToolTip(reveal, "Hold the pointer or Space to see the original. Release to hide it.");
         sheet.Children.Add(source);
         sheet.Children.Add(sourceTile);
         sheet.Children.Add(layer);
@@ -163,40 +183,79 @@ public sealed partial class MainWindow
             button.Click += async (_, _) => await GuardAsync(() => RunAsync(() => EditAsync(new { op = "move", index = selected, dx, dy })));
             return button;
         }
-        selectedTools.Children.Add(Bar(
+        selectedTools.Children.Add(RustyUi.Toolbar(
             Command("Grow", () => EditAsync(new { op = "adjust", index = selected, grow = true })),
             Command("Shrink", () => EditAsync(new { op = "adjust", index = selected, grow = false })),
             Command("Remove", () => EditAsync(new { op = "remove", index = selected }))));
-        selectedTools.Children.Add(Bar(
+        selectedTools.Children.Add(RustyUi.Toolbar(
             Nudge("\uE72B", "Move left one pixel", -1, 0), Nudge("\uE74A", "Move up one pixel", 0, -1),
             Nudge("\uE74B", "Move down one pixel", 0, 1), Nudge("\uE72A", "Move right one pixel", 1, 0)));
-        var rail = new StackPanel { Spacing = 10, Children =
+        selectedTools.Children.Add(Command("Center selection", () =>
         {
-            count, Note("Unchecked items stay visible in the export."), masks, selection, selectedTools,
-            Command("Center selection", () => { CenterSelected(Math.Max(3, view.ZoomFactor)); return Task.CompletedTask; }),
-            Heading("Manual review"), Note("Drag to add a mask. Drag a box to move it, or pull a selected corner to resize. Shift+drag adds over a box."),
-            output
+            CenterSelected(Math.Max(3, view.ZoomFactor));
+            return Task.CompletedTask;
+        }));
+        var rail = new StackPanel { Spacing = 12, Children =
+        {
+            Section(count, Note("Unchecked areas stay visible in the export."), masks),
+            Section(selection, selectionInfo, selectedTools),
+            Section(Heading("Manual review"),
+                Note("Drag a box to move it, or pull a selected corner to resize. Shift+drag adds a mask over another box."),
+                Note("Use the wheel to zoom and Space+drag to pan."))
         }};
-        var tools = new ScrollViewer { Content = Card(rail) };
-        reviewHint.VerticalAlignment = VerticalAlignment.Center;
-        reviewHint.HorizontalAlignment = HorizontalAlignment.Center;
-        var toolbar = Row(Bar(undo, redo), Caption(""), Zoom(view));
-        var left = Layout(toolbar, Card(new Grid { Children = { view, reviewHint } }), Row(reveal, summary, Caption("")));
-        var area = new Grid { ColumnSpacing = 12 };
-        area.ColumnDefinitions.Add(new ColumnDefinition());
-        area.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(278) });
+        var tools = new ScrollViewer { Content = rail, Padding = new Thickness(0, 0, 6, 0) };
+        var toolbar = RustyUi.Toolbar(undo, redo, reveal, Zoom(view));
+        var left = Card(Layout(toolbar, PreviewSurface(view, reviewHint), new ScrollViewer { Content = summary, MaxHeight = 64 }));
+        left.Padding = new Thickness(10);
+        var side = new ColumnDefinition { Width = new GridLength(286) };
+        var lower = new RowDefinition { Height = new GridLength(0) };
+        reviewArea.ColumnSpacing = 12;
+        reviewArea.ColumnDefinitions.Add(new ColumnDefinition());
+        reviewArea.ColumnDefinitions.Add(side);
+        reviewArea.RowDefinitions.Add(new RowDefinition());
+        reviewArea.RowDefinitions.Add(lower);
         Grid.SetColumn(tools, 1);
-        area.Children.Add(left);
-        area.Children.Add(tools);
-        editor.Content = area;
+        reviewArea.Children.Add(left);
+        reviewArea.Children.Add(tools);
+        void FitReview()
+        {
+            bool loaded = reviewHint.Visibility == Visibility.Collapsed;
+            bool stack = loaded && reviewArea.ActualWidth < 680;
+            toolbar.Visibility = tools.Visibility = summary.Visibility = ShowIf(loaded);
+            reviewArea.ColumnSpacing = loaded && !stack ? 12 : 0;
+            reviewArea.RowSpacing = stack ? 12 : 0;
+            Grid.SetColumn(tools, stack ? 0 : 1);
+            Grid.SetRow(tools, stack ? 1 : 0);
+            side.Width = new GridLength(!loaded || stack ? 0 : Math.Clamp(reviewArea.ActualWidth * .31, 282, 330));
+            lower.Height = stack ? new GridLength(.65, GridUnitType.Star) : new GridLength(0);
+            masks.MaxHeight = Math.Clamp(reviewArea.ActualHeight * .34, 112, 330);
+        }
+        FitReview();
+        reviewArea.SizeChanged += (_, _) => FitReview();
+        reviewHint.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => FitReview());
         var clear = Command("Clear", async () =>
         {
             if (width == 0 || !await ConfirmDiscardAsync()) return;
             await CallAsync(new { op = "clear" });
             Reset();
         });
+        var region = Command("Select region", () => LoadAsync("region"));
+        var paste = Command("Paste", () => LoadAsync("paste"));
+        var open = Command("Open image", () => LoadAsync("open"), true);
+        ToolTipService.SetToolTip(region, "Select a region (F8)");
+        ToolTipService.SetToolTip(paste, "Paste a bitmap (Ctrl+V)");
+        ToolTipService.SetToolTip(open, "Open a local image (Ctrl+O)");
+        var notice = RustyUi.Inset(Row(new FontIcon { Glyph = "\uE7BA", FontSize = 16 }, warning, output));
+        warning.VerticalAlignment = VerticalAlignment.Center;
+        var review = new Grid { RowSpacing = 10 };
+        review.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        review.RowDefinitions.Add(new RowDefinition());
+        Grid.SetRow(reviewArea, 1);
+        review.Children.Add(notice);
+        review.Children.Add(reviewArea);
+        editor.Content = review;
         Reset();
-        AddPage("Review", "\uE8A7", Layout(warning, new Grid { Children = { editor, loading } }, new Grid()), () =>
+        AddPage("Review", "\uE8A7", new Grid { Children = { editor, loading } }, () =>
         {
             outputVisible = false;
             CancelDrag();
@@ -204,8 +263,7 @@ public sealed partial class MainWindow
             InvalidateProof();
             QueueDetail(false);
             return Task.CompletedTask;
-        }, Bar(clear, Command("Select region", () => LoadAsync("region")), Command("Paste", () => LoadAsync("paste")),
-            Command("Open image", () => LoadAsync("open"), true)));
+        }, RustyUi.Toolbar(clear, region, paste, open));
         BuildOutput();
         BuildMaskGuide();
     }
@@ -258,12 +316,21 @@ public sealed partial class MainWindow
         save.Style = StyleFor("AccentButtonStyle");
         save.Click += async (_, _) => await GuardAsync(() => RunAsync(() => ExportAsync(false)));
         copy.Click += async (_, _) => await GuardAsync(() => RunAsync(() => ExportAsync(true)));
-        proofHint.HorizontalAlignment = HorizontalAlignment.Center;
-        proofHint.VerticalAlignment = VerticalAlignment.Center;
+        ToolTipService.SetToolTip(save, "Save a flattened PNG (Ctrl+S)");
+        ToolTipService.SetToolTip(copy, "Copy the flattened image (Ctrl+Shift+C)");
+        proofSummary.VerticalAlignment = VerticalAlignment.Center;
         var top = Row(Zoom(resultView), proofSummary, ActionButton("Edit masks", () => { GoTo(0); return Task.CompletedTask; }));
-        var body = Card(new Grid { Children = { resultView, proofHint, preparing } });
-        var review = Row(reviewed, Note("Only solid black masks are applied. Check fine print, faces, codes and every edge."),
-            Bar(saveName, Label(".png")));
+        var body = PreviewSurface(resultView, proofHint);
+        body.Children.Add(preparing);
+        var confirmation = new StackPanel { Spacing = 4, Children =
+        {
+            Note("Only black areas are hidden. Check fine print, faces, codes and every edge."), reviewed
+        }};
+        var name = new StackPanel { Spacing = 5, Children =
+        {
+            Caption("New file name"), Row(new FontIcon { Glyph = "\uE74E", FontSize = 14 }, saveName, Label(".png"))
+        }};
+        var review = RustyUi.Inset(RustyUi.Pair(confirmation, name, 592, 1.65));
         AutomationProperties.SetName(saveName, "New PNG file name");
         AddPage("Output preview", "\uE7B3", Layout(top, body, review), async () =>
         {
@@ -272,7 +339,7 @@ public sealed partial class MainWindow
             CancelDrag();
             InvalidateProof();
             if (active > 0) await RunAsync(PrepareAsync);
-        }, Bar(copy, save));
+        }, RustyUi.Toolbar(copy, save));
     }
 
     private Task<bool> ConfirmDiscardAsync() => ConfirmAsync("Discard this review?",
@@ -292,6 +359,7 @@ public sealed partial class MainWindow
         width = height = active = 0;
         boxes = [];
         masks.Items.Clear();
+        masks.Visibility = Visibility.Collapsed;
         dirty = false;
         count.Text = "Masks";
         summary.Text = "Open an image, paste a bitmap, or select a screen region.";
@@ -368,9 +436,10 @@ public sealed partial class MainWindow
         redo.IsEnabled = data.GetProperty("redo").GetBoolean();
         selected = data.GetProperty("selected").Deserialize<int?>() ?? -1;
         boxes = data.GetProperty("marks").Deserialize<MaskBox[]>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
-        count.Text = $"Masks · {active} of {boxes.Length} on";
+        count.Text = $"Masks · {active} of {boxes.Length} enabled";
         output.IsEnabled = active > 0;
         masks.Items.Clear();
+        masks.Visibility = ShowIf(boxes.Length > 0);
         for (int i = 0; i < boxes.Length; i++)
         {
             int index = i;
@@ -382,10 +451,20 @@ public sealed partial class MainWindow
                 check.IsChecked = box.Enabled;
                 await GuardAsync(() => RunAsync(() => EditAsync(new { op = "toggle", index })));
             };
-            var row = Bar(check, Label($"{i + 1} · {box.Kind}"));
-            row.ContextFlyout = MaskMenu(index);
-            ToolTipService.SetToolTip(row, $"{box.Right - box.Left} × {box.Bottom - box.Top} pixels at {box.Left}, {box.Top}");
-            masks.Items.Add(row);
+            string size = $"{box.Right - box.Left} × {box.Bottom - box.Top}";
+            var info = new StackPanel { Spacing = 2, Children =
+            {
+                RustyUi.Cell($"{i + 1} · {box.Kind}"),
+                RustyUi.Cells((RustyUi.Cell(box.Enabled ? "Covered" : "Visible", muted: true), 1),
+                    (RustyUi.Cell(size, true, true), 1.5))
+            }};
+            var item = new ListViewItem
+            {
+                Style = StyleFor("ResultItem"), Padding = new Thickness(6, 5, 8, 5),
+                Content = Row(check, info, new Grid()), ContextFlyout = MaskMenu(index)
+            };
+            ToolTipService.SetToolTip(item, $"{box.Kind} · {size} pixels at {box.Left}, {box.Top}");
+            masks.Items.Add(item);
         }
         masks.SelectedIndex = selected;
         UpdateSelection();
@@ -393,14 +472,27 @@ public sealed partial class MainWindow
 
     private void UpdateSelection()
     {
-        selectedTools.Visibility = ShowIf(selected >= 0);
+        selectedTools.Visibility = selectionInfo.Visibility = ShowIf(selected >= 0 && selected < boxes.Length);
         if (selected >= 0 && selected < boxes.Length)
         {
             var box = boxes[selected];
-            selection.Text = $"{box.Kind} · {box.Right - box.Left} × {box.Bottom - box.Top} at {box.Left}, {box.Top}";
+            selection.Text = $"Mask {selected + 1} · {box.Kind} · {(box.Enabled ? "Covered" : "Visible in output")}";
+            Grid Measurements(string x, string y, bool header) =>
+                RustyUi.Cells((RustyUi.Cell(x, true, header), 1), (RustyUi.Cell(y, true, header), 1));
+            selectionInfo.Child = RustyUi.Inset(new StackPanel { Spacing = 4, Children =
+            {
+                Measurements("Left (px)", "Top (px)", true), Measurements($"{box.Left}", $"{box.Top}", false),
+                Measurements("Width (px)", "Height (px)", true),
+                Measurements($"{box.Right - box.Left}", $"{box.Bottom - box.Top}", false)
+            }});
             masks.ScrollIntoView(masks.Items[selected]);
         }
-        else selection.Text = "Drag a rectangle to cover an area.";
+        else
+        {
+            selectionInfo.Child = null;
+            selection.Text = boxes.Length == 0 ? "Drag a rectangle over the image to add your first mask." :
+                "Select a mask to adjust it or drag on the image to cover a new area.";
+        }
         DrawOverlay();
     }
 
@@ -547,7 +639,7 @@ public sealed partial class MainWindow
         proofVersion++;
         proofTile.Source = null;
         flattened.Source = null;
-        proofHint.Visibility = Visibility.Visible;
+        proofHint.Visibility = ShowIf(active == 0);
         proofSummary.Text = "";
         reviewed.IsEnabled = false;
         reviewed.IsChecked = false;
